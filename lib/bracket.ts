@@ -10,8 +10,6 @@
  * final. Verified against the 2025 season — Indiana as the 1 seed played 9 seed
  * Alabama in a quarterfinal, and Miami as the 10 seed reached the final.
  */
-import { BRACKET_ROUND_POINTS, BRACKET_UPSET_BONUS_PER_SEED } from "./config";
-
 export type Round = "r1" | "qf" | "sf" | "final";
 
 export type SlotId =
@@ -174,81 +172,6 @@ export function completeWithChalk(field: BracketTeam[], picks: Winners = {}): Wi
 /** Every higher seed wins — the default bracket, and what a no-show gets. */
 export function chalkBracket(field: BracketTeam[]): Winners {
   return completeWithChalk(field, {});
-}
-
-export interface SlotScore {
-  slot: SlotId;
-  round: Round;
-  /** What they picked, whether or not it turned out. */
-  pick: BracketTeam | null;
-  /** Who actually won, once the game is played. */
-  actual: BracketTeam | null;
-  correct: boolean;
-  points: number;
-  /** Seeds beaten: the bonus half of a correct upset call. */
-  upsetBonus: number;
-}
-
-export interface BracketScore {
-  points: number;
-  correct: number;
-  /** Slots that have actually been decided. */
-  decided: number;
-  /** Points still reachable from undecided slots, ignoring upset bonuses. */
-  remaining: number;
-  slots: SlotScore[];
-}
-
-/**
- * Score a bracket against the real results.
- *
- * Rounds double: 1, 2, 4, 8. On top of that a correct call pays the seed
- * difference when the lower seed won, so picking a 12 to beat a 5 is worth
- * seven more than picking the 5 — the bonus is for calling the upset, not for
- * owning the underdog, so a wrong pick earns nothing either way.
- */
-export function scoreBracket(
-  field: BracketTeam[],
-  picks: Winners,
-  results: Winners,
-): BracketScore {
-  const mine = resolveBracket(field, picks);
-  const real = resolveBracket(field, results);
-
-  let points = 0;
-  let correct = 0;
-  let decided = 0;
-  let remaining = 0;
-
-  const slots = SLOTS.map((def, i): SlotScore => {
-    const pick = mine[i].winner;
-    const actual = real[i].winner;
-    const base = BRACKET_ROUND_POINTS[def.round];
-
-    if (!actual) {
-      remaining += base;
-      return { slot: def.id, round: def.round, pick, actual: null, correct: false, points: 0, upsetBonus: 0 };
-    }
-
-    decided++;
-    const hit = Boolean(pick && pick.teamId === actual.teamId);
-    if (!hit) {
-      return { slot: def.id, round: def.round, pick, actual, correct: false, points: 0, upsetBonus: 0 };
-    }
-
-    // The team that lost this game, for the seed difference.
-    const other = real[i].a?.teamId === actual.teamId ? real[i].b : real[i].a;
-    const upsetBonus =
-      other && actual.seed > other.seed
-        ? (actual.seed - other.seed) * BRACKET_UPSET_BONUS_PER_SEED
-        : 0;
-
-    correct++;
-    points += base + upsetBonus;
-    return { slot: def.id, round: def.round, pick, actual, correct: true, points: base + upsetBonus, upsetBonus };
-  });
-
-  return { points, correct, decided, remaining, slots };
 }
 
 /** How many of the eleven games they've called. A full bracket is 11. */

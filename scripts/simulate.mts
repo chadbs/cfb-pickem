@@ -14,8 +14,8 @@ import { fillMissingLocks, syncWeek } from "../lib/sync";
 import { getBoard, getSeasonStandings } from "../lib/queries";
 import { autoPickSide } from "../lib/autopick";
 import { POSTSEASON_WEEK } from "../lib/config";
-import { completeWithChalk, type Winners } from "../lib/bracket";
-import { detectField, fillMissingBrackets, getField, getPlayoff, readResults } from "../lib/playoff";
+import { CHAMP_SLOT, PODS, SEMI_SLOTS } from "../lib/challenge";
+import { detectField, fillMissingPlayoff, getField, getPlayoff, readResults } from "../lib/playoff";
 
 const SEASON = 2025;
 const WEEK = 5;
@@ -578,11 +578,10 @@ console.log("\n=== Postseason & bracket ===");
   const { results } = readResults(field, await db.select().from(games).where(and(eq(games.season, SEASON), eq(games.week, POSTSEASON_WEEK))));
   check("all eleven playoff games resolved from stored rows", Object.keys(results).length === 11);
 
-  // Darren goes chalk, Chad calls it perfectly, Jake does the first round only,
-  // Eric doesn't show up at all.
-  const chalk = completeWithChalk(field);
-  const store = async (playerId: number, w: Winners) => {
-    const rows = Object.entries(w)
+  // Chad calls the Final Four perfectly, Darren goes chalk by hand, Jake only
+  // fills two pods, Eric doesn't show up at all.
+  const store = async (playerId: number, semis: (string | null)[], champ: string | null) => {
+    const rows = [...SEMI_SLOTS.map((s, i) => [s, semis[i]] as const), [CHAMP_SLOT, champ] as const]
       .filter(([, t]) => Boolean(t))
       .map(([slot, teamId]) => ({
         playerId, season: SEASON, slot, teamId: teamId!, auto: false,
@@ -590,48 +589,34 @@ console.log("\n=== Postseason & bracket ===");
       }));
     if (rows.length) await db.insert(schema.bracketPicks).values(rows);
   };
-  await store(1, chalk);
-  await store(2, results);
-  await store(3, { r1a: results.r1a!, r1b: results.r1b!, r1c: results.r1c!, r1d: results.r1d! });
+  const top = (seeds: number[]) => field.find((t) => t.seed === Math.min(...seeds))!.teamId;
+  await store(2, PODS.map((p) => results[p.slot]!), results.final!);
+  await store(1, PODS.map((p) => top(p.seeds)), top([1]));
+  await store(3, [results[PODS[0].slot]!, null, null, results[PODS[3].slot]!], null);
 
-  const filled = await fillMissingBrackets(SEASON);
-  check("the deadline filled the unfinished brackets", filled > 0, `${filled} slots`);
-  const again = await fillMissingBrackets(SEASON);
+  const filled = await fillMissingPlayoff(SEASON);
+  check("the deadline filled Final Fours and skipped games", filled > 0, `${filled} picks`);
+  const again = await fillMissingPlayoff(SEASON);
   check("and a second pass adds nothing", again === 0, `${again}`);
 
   const playoff = await getPlayoff(SEASON);
   const of = (slug: string) => playoff.entries.find((e) => e.player.slug === slug)!;
 
-  console.log("  brackets:");
+  console.log("  challenge:");
   for (const e of playoff.entries) {
     console.log(
-      `    ${e.player.name.padEnd(7)} ${String(e.filled).padStart(2)}/11 picked  ` +
-        `${String(e.score.points).padStart(3)} pts  ${e.score.correct} right${e.auto ? "  (auto)" : ""}`,
+      `    ${e.player.name.padEnd(7)} head ${e.headStart}  F4 ${e.futuresScore.points}  games ${e.roundPoints}  = ${e.total}${e.futuresAuto ? "  (auto)" : ""}`,
     );
   }
 
-  check("the bracket is locked once games have been played", playoff.locked);
-  check("everyone ended up with a full bracket", playoff.entries.every((e) => e.filled === 11));
-  check("a perfect bracket scores 48", of("chad").score.points === 48, `${of("chad").score.points}`);
-  check("chalk scores 16", of("darren").score.points === 16, `${of("darren").score.points}`);
-  check(
-    "a no-show gets chalk and is flagged auto",
-    of("eric").score.points === 16 && of("eric").auto,
-    `${of("eric").score.points} auto=${of("eric").auto}`,
-  );
-  check(
-    "calling the first round right beats chalk",
-    of("jake").score.points > of("darren").score.points,
-    `${of("jake").score.points} vs ${of("darren").score.points}`,
-  );
-  check(
-    "a partly-filled bracket isn't branded auto",
-    of("jake").auto === false && of("chad").auto === false,
-  );
-  check(
-    "the upset bonus is what separates a perfect bracket from 28",
-    of("chad").score.slots.reduce((n, s) => n + s.upsetBonus, 0) === 20,
-  );
+  check("Final Four picks are locked once games have been played", playoff.locked);
+  check("everyone has four semifinalists and a champion", playoff.entries.every((e) => e.futures.semis.every(Boolean) && e.futures.champ));
+  check("every playoff game got a pick from everyone", playoff.games.every((g) => g.picks.length === 4));
+  check("a perfect Final Four is 13", of("chad").futuresScore.points === 13, `${of("chad").futuresScore.points}`);
+  check("chalk is 7 in 2025", of("darren").futuresScore.points === 7, `${of("darren").futuresScore.points}`);
+  check("a no-show gets chalk and is flagged auto", of("eric").futuresScore.points === 7 && of("eric").futuresAuto);
+  check("a part-filled Final Four isn't branded auto", !of("jake").futuresAuto);
+  check("with every game played, the ceiling is the total", playoff.entries.every((e) => e.ceiling === e.total));
 
   // The bowl slate itself grades like any other week.
   const bowls = await getBoard(SEASON, POSTSEASON_WEEK);

@@ -7,14 +7,7 @@ import { db, ready, schema } from "@/lib/db";
 import { autoSelectWeek, setSlatePinned, syncWeek } from "@/lib/sync";
 import { BRACKET_SIZE, GAMES_PER_WEEK } from "@/lib/config";
 import { effectiveSpread } from "@/lib/scoring";
-import {
-  choicesFor,
-  completeWithChalk,
-  isSlotId,
-  pruneBracket,
-  type SlotId,
-  type Winners,
-} from "@/lib/bracket";
+import { CHAMP_SLOT, SEMI_SLOTS, cleanFutures, isFutureSlot, podTeams, type Futures } from "@/lib/challenge";
 import { detectField, getField, getPlayoff } from "@/lib/playoff";
 
 const { bracketPicks, bracketTeams, games, picks, players } = schema;
@@ -74,6 +67,7 @@ export async function setPick(
   }
 
   revalidatePath("/");
+  revalidatePath("/bracket");
   return { ok: true };
 }
 
@@ -357,7 +351,7 @@ export async function setBracketField(
   return { ok: true };
 }
 
-/** Drop stored picks that the current field no longer allows. */
+/** Drop stored Final Four picks that the current field no longer allows. */
 async function pruneStoredBrackets(season: number): Promise<void> {
   const field = await getField(season);
   const rows = await db.select().from(bracketPicks).where(eq(bracketPicks.season, season));
@@ -366,25 +360,26 @@ async function pruneStoredBrackets(season: number): Promise<void> {
   for (const r of rows) byPlayer.set(r.playerId, [...(byPlayer.get(r.playerId) ?? []), r]);
 
   for (const [, mine] of byPlayer) {
-    const kept = pruneBracket(
-      field,
-      Object.fromEntries(mine.map((r) => [r.slot, r.teamId])) as Winners,
-    );
-    const drop = mine.filter((r) => kept[r.slot as SlotId] !== r.teamId).map((r) => r.id);
+    const bySlot = new Map(mine.map((r) => [r.slot, r.teamId]));
+    const kept = cleanFutures(field, {
+      semis: SEMI_SLOTS.map((s) => bySlot.get(s) ?? null),
+      champ: bySlot.get(CHAMP_SLOT) ?? null,
+    });
+    const keep = new Map<string, string | null>([
+      ...SEMI_SLOTS.map((s, i) => [s, kept.semis[i]] as [string, string | null]),
+      [CHAMP_SLOT, kept.champ],
+    ]);
+    const drop = mine.filter((r) => keep.get(r.slot) !== r.teamId).map((r) => r.id);
     if (drop.length) await db.delete(bracketPicks).where(inArray(bracketPicks.id, drop));
   }
 }
 
 /**
- * Advance a team in one bracket slot, or clear it by picking the team that's
- * already there.
- *
- * A pick has to be one of the two teams that reach that game in this player's
- * own bracket, and changing an earlier round drops the later picks it
- * contradicts — the same rule a paper bracket enforces by having nowhere to
- * write the name.
+ * Call a Final Four team or the champion. Tapping your current pick clears it.
+ * Changing a semifinalist who was also your champion clears the champion too —
+ * a champion has to come from your four.
  */
-export async function setBracketPick(
+export async function setFuturePick(
   playerId: number,
   season: number,
   slot: string,
@@ -392,42 +387,39 @@ export async function setBracketPick(
 ): Promise<ActionResult> {
   await ready();
 
-  if (!isSlotId(slot)) return { ok: false, error: "Unknown bracket game" };
+  if (!isFutureSlot(slot)) return { ok: false, error: "Unknown pick" };
 
   const view = await getPlayoff(season);
   if (view.field.length === 0) return { ok: false, error: "The field hasn't been set yet" };
-  if (view.locked) return { ok: false, error: "The playoff has started — brackets are final" };
+  if (view.locked) return { ok: false, error: "The playoff has started — Final Four picks are in" };
 
   const entry = view.entries.find((e) => e.player.id === playerId);
   if (!entry) return { ok: false, error: "Player not found" };
 
-  const legal = choicesFor(view.field, entry.picks, slot).some((t) => t.teamId === teamId);
-  if (!legal) return { ok: false, error: "That team isn't in this game" };
-
-  const next: Winners = { ...entry.picks };
-  // Tapping the team you already have winning takes them back out.
-  if (next[slot] === teamId) delete next[slot];
-  else next[slot] = teamId;
-
-  const pruned = pruneBracket(view.field, next);
+  const next: Futures = { semis: [...entry.futures.semis], champ: entry.futures.champ };
+  if (slot === CHAMP_SLOT) {
+    if (!next.semis.includes(teamId)) return { ok: false, error: "Pick your champion from your Final Four" };
+    next.champ = next.champ === teamId ? null : teamId;
+  } else {
+    const i = SEMI_SLOTS.indexOf(slot);
+    if (!podTeams(view.field)[i]?.some((t) => t.teamId === teamId)) {
+      return { ok: false, error: "That team isn't in this part of the bracket" };
+    }
+    next.semis[i] = next.semis[i] === teamId ? null : teamId;
+  }
+  const clean = cleanFutures(view.field, next);
   const now = Date.now();
 
   await db.transaction(async (tx) => {
     await tx
       .delete(bracketPicks)
       .where(and(eq(bracketPicks.playerId, playerId), eq(bracketPicks.season, season)));
-
-    const rows = Object.entries(pruned)
-      .filter(([, team]) => Boolean(team))
-      .map(([s, team]) => ({
-        playerId,
-        season,
-        slot: s,
-        teamId: team!,
-        auto: false,
-        createdAt: now,
-        updatedAt: now,
-      }));
+    const rows = [
+      ...SEMI_SLOTS.map((s, i) => [s, clean.semis[i]] as const),
+      [CHAMP_SLOT, clean.champ] as const,
+    ]
+      .filter(([, t]) => Boolean(t))
+      .map(([s, t]) => ({ playerId, season, slot: s, teamId: t!, auto: false, createdAt: now, updatedAt: now }));
     if (rows.length) await tx.insert(bracketPicks).values(rows);
   });
 
@@ -460,38 +452,6 @@ export async function detectBracketField(
     };
   }
   return { ok: true, field: found.map((t) => ({ seed: t.seed, teamId: t.teamId, abbr: t.abbr })) };
-}
-
-/**
- * Fill in the rest of your own bracket with chalk, keeping what you've already
- * chosen. A starting point for someone who only has opinions about three games.
- */
-export async function chalkMyBracket(playerId: number, season: number): Promise<ActionResult> {
-  await ready();
-
-  const view = await getPlayoff(season);
-  if (view.field.length === 0) return { ok: false, error: "The field hasn't been set yet" };
-  if (view.locked) return { ok: false, error: "The playoff has started — brackets are final" };
-
-  const entry = view.entries.find((e) => e.player.id === playerId);
-  if (!entry) return { ok: false, error: "Player not found" };
-
-  const full = completeWithChalk(view.field, entry.picks);
-  const now = Date.now();
-
-  for (const [slot, teamId] of Object.entries(full)) {
-    if (!teamId || entry.picks[slot as SlotId] === teamId) continue;
-    await db
-      .insert(bracketPicks)
-      .values({ playerId, season, slot, teamId, auto: false, createdAt: now, updatedAt: now })
-      .onConflictDoUpdate({
-        target: [bracketPicks.playerId, bracketPicks.season, bracketPicks.slot],
-        set: { teamId, auto: false, updatedAt: now },
-      });
-  }
-
-  revalidatePath("/bracket");
-  return { ok: true };
 }
 
 export async function refreshWeek(season: number, week: number): Promise<ActionResult> {

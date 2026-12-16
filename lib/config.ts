@@ -122,17 +122,24 @@ export const POSTSEASON_SEASON_TYPE = 3;
 export const POSTSEASON_LABEL = "Bowls";
 
 /**
- * Playoff bracket scoring. Rounds double — a first-round game is worth 1 and
- * the title game 8, so 28 points are on the table before bonuses.
+ * The Playoff Challenge. Three ways to score, all added up:
  *
- * On top of that, calling a game correctly when the lower seed wins pays the
- * seed difference: a 12 over a 5 adds 7. It's deliberately generous, because
- * one person calling the chaos right should be able to win the bracket from
- * behind — and it pays nothing for merely liking an underdog that loses.
+ * 1. Final Four calls, made before the first kickoff: one team out of each
+ *    quarter of the bracket (the pods below), then a champion from those four.
+ * 2. Every playoff game picked against the spread, same as a normal week, but
+ *    worth more as the rounds go on. A push pays half.
+ * 3. A head start from where you finished the regular season, so the leader
+ *    goes in with an edge that the playoff can still erase.
+ *
+ * Max from the playoff itself is 4x2 + 5 + (4x1 + 4x2 + 2x3 + 1x4) = 35, which
+ * is far more than the 6-point head start — last place can win with a big run.
  */
 export const BRACKET_SIZE = 12;
-export const BRACKET_ROUND_POINTS = { r1: 1, qf: 2, sf: 4, final: 8 } as const;
-export const BRACKET_UPSET_BONUS_PER_SEED = 1;
+export const CHALLENGE_SEMI_POINTS = 2;
+export const CHALLENGE_CHAMP_POINTS = 5;
+export const CHALLENGE_ROUND_POINTS = { r1: 1, qf: 2, sf: 3, final: 4 } as const;
+/** By regular-season finish, 1st to 4th. Tied players split the places they share. */
+export const CHALLENGE_HEAD_START = [6, 4, 2, 0];
 
 /** ESPN group 80 = FBS (I-A). */
 export const FBS_GROUP = "80";

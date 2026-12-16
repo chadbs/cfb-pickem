@@ -210,7 +210,7 @@ export default async function Admin({ searchParams }: PageProps<"/admin">) {
             teams={seasonTeams}
             current={Object.fromEntries(playoff.field.map((t) => [t.seed, t.teamId]))}
             locked={playoff.locked}
-            picksIn={playoff.entries.reduce((n, e) => n + e.filled, 0)}
+            picksIn={playoff.entries.reduce((n, e) => n + e.futures.semis.filter(Boolean).length + (e.futures.champ ? 1 : 0), 0)}
           />
         )}
 
