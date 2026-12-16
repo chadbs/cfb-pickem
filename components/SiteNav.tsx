@@ -16,7 +16,7 @@ const TABS = [
  * December. A fifth of the navigation pointing at an empty page for three
  * months is worse than not having it.
  */
-const BRACKET_TAB = { href: "/bracket" as const, label: "Bracket", icon: BracketIcon };
+const BRACKET_TAB = { href: "/bracket" as const, label: "Playoff", icon: BracketIcon };
 
 function tabsFor(bracket: boolean) {
   return bracket ? [...TABS, BRACKET_TAB] : TABS;

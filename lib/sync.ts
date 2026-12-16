@@ -10,7 +10,7 @@ import {
 import { rankGames, type ScoredGame } from "./selection";
 import { autoPickSide } from "./autopick";
 import { effectiveSpread } from "./scoring";
-import { fillMissingBrackets } from "./playoff";
+import { fillMissingPlayoff } from "./playoff";
 import { defaultLockGame } from "./locks";
 import {
   GAMES_PER_WEEK,
@@ -491,7 +491,7 @@ export async function syncWeek(
   // unfinished one get its chalk without anyone having to open the page.
   if (week === POSTSEASON_WEEK) {
     try {
-      await fillMissingBrackets(season);
+      await fillMissingPlayoff(season);
     } catch {
       /* a bracket that can't be filled must not fail the score sync */
     }

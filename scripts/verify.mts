@@ -13,10 +13,18 @@ import {
   completeWithChalk,
   pruneBracket,
   resolveBracket,
-  scoreBracket,
   type BracketTeam,
-  type Winners,
 } from "../lib/bracket";
+import {
+  PODS,
+  chalkFutures,
+  cleanFutures,
+  eliminatedTeams,
+  headStarts,
+  pointsForRoundPick,
+  scoreFutures,
+  TOTAL_ROUND_POINTS,
+} from "../lib/challenge";
 import { readResults } from "../lib/playoff";
 import { autoPickSide } from "../lib/autopick";
 import { defaultLockGame, defaultLockTeamOrder } from "../lib/locks";
@@ -477,37 +485,39 @@ check("the 9 seed won the 8/9 game", winnerOf("r1d")?.seed === 9);
 check("the 10 seed reached the final", actual.find((r) => r.def.id === "sf2")!.winner?.seed === 10);
 check("the top seed won it all", winnerOf("final")?.seed === 1);
 
-// Chalk: every higher seed advancing. Deterministic against a played season.
+// Playoff Challenge: Final Four calls against the real 2025 results.
 const chalk = chalkBracket(field);
-const chalkScore = scoreBracket(field, chalk, results);
-console.log(`  chalk scored ${chalkScore.points} with ${chalkScore.correct} right`);
 check("a full chalk bracket is complete", bracketFilled(field, chalk) === 11);
-check("chalk called five of eleven in 2025", chalkScore.correct === 5, `${chalkScore.correct}`);
-check("and scored 16", chalkScore.points === 16, `${chalkScore.points}`);
-check("chalk earns no upset bonus", chalkScore.slots.every((s) => s.upsetBonus === 0));
 
-// A perfect bracket: 28 from the rounds plus every upset bonus on offer.
-const perfect = scoreBracket(field, results, results);
-console.log(`  a perfect 2025 bracket scores ${perfect.points}`);
-check("perfect means eleven right", perfect.correct === 11);
-check("28 base points across the rounds", perfect.points - perfect.slots.reduce((n, s) => n + s.upsetBonus, 0) === 28);
-check("2025's upsets were worth 20 more", perfect.points === 48, `${perfect.points}`);
-check(
-  "the 10 over the 2 in a quarterfinal paid 8",
-  perfect.slots.find((s) => s.slot === "qf2")!.upsetBonus === 8,
-);
-check(
-  "a higher seed winning pays no bonus",
-  perfect.slots.find((s) => s.slot === "final")!.upsetBonus === 0,
-);
-check("nothing is left to play for", perfect.remaining === 0 && perfect.decided === 11);
+const out = eliminatedTeams(actual);
+check("eleven teams have lost a playoff game", out.size === 11, `${out.size}`);
 
-// Picking an underdog that loses pays nothing — the bonus is for being right.
-const wrongUpset: Winners = { ...chalk, r1c: field.find((t) => t.seed === 7)!.teamId };
-check(
-  "backing the favourite that lost scores zero there",
-  scoreBracket(field, wrongUpset, results).slots.find((s) => s.slot === "r1c")!.points === 0,
-);
+const perfectF = { semis: PODS.map((p) => results[p.slot] ?? null), champ: results.final ?? null };
+const perfectScore = scoreFutures(perfectF, results, out);
+check("a perfect Final Four and champion is 13", perfectScore.points === 13, `${perfectScore.points}`);
+check("and nothing is left to win", perfectScore.possible === 0);
+
+const chalkF = chalkFutures(field, { semis: [null, null, null, null], champ: null });
+check("chalk takes the top seed of every pod", chalkF.semis.every((id, i) => field.find((t) => t.teamId === id)?.seed === Math.min(...PODS[i].seeds)));
+check("and the 1 seed as champion", field.find((t) => t.teamId === chalkF.champ)?.seed === 1);
+const chalkFScore = scoreFutures(chalkF, results, out);
+console.log(`  chalk Final Four scored ${chalkFScore.points}`);
+check("2025 chalk: only Indiana reached the semis, and won it — 7", chalkFScore.points === 7, `${chalkFScore.points}`);
+
+const keeps = chalkFutures(field, { semis: [perfectF.semis[0], null, perfectF.semis[2], null], champ: null });
+check("chalk never overrules a pick already made", keeps.semis[0] === perfectF.semis[0] && keeps.semis[2] === perfectF.semis[2]);
+
+const badChamp = cleanFutures(field, { semis: perfectF.semis, champ: field.find((t) => t.seed === 12)!.teamId });
+check("a champion outside your four is dropped", badChamp.champ === null);
+const wrongPod = cleanFutures(field, { semis: [field.find((t) => t.seed === 2)!.teamId, null, null, null], champ: null });
+check("a semifinalist from the wrong pod is dropped", wrongPod.semis[0] === null);
+
+check("round values add to 22", TOTAL_ROUND_POINTS === 22, `${TOTAL_ROUND_POINTS}`);
+check("a title-game cover pays 4, a push 2", pointsForRoundPick("final", "win") === 4 && pointsForRoundPick("final", "push") === 2);
+
+const hs = headStarts(new Map([[1, 40], [2, 40], [3, 33], [4, 30]]));
+check("tied leaders split 6 and 4", hs.get(1) === 5 && hs.get(2) === 5, `${hs.get(1)}`);
+check("third gets 2, last gets 0", hs.get(3) === 2 && hs.get(4) === 0);
 
 // Bracket integrity: a team knocked out can't still be alive downstream.
 const s5 = field.find((t) => t.seed === 5)!;
