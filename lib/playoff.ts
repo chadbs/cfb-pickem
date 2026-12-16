@@ -275,7 +275,7 @@ export async function getPlayoff(season: number): Promise<PlayoffView> {
       winner: resolved[i].winner,
       game: g,
       locked: g ? now >= g.kickoff || g.status !== "pre" : false,
-      covering: row ? coveringSide(row) : null,
+      covering: row && row.status !== "pre" ? coveringSide(row) : null,
       picks: gamePicks,
     };
   });
@@ -290,7 +290,7 @@ export async function getPlayoff(season: number): Promise<PlayoffView> {
   const entries: ChallengeEntry[] = roster.map((p) => {
     const mine = futureRows.filter((r) => r.playerId === p.id);
     const futures = cleanFutures(field, futuresFrom(mine));
-    const futuresScore = scoreFutures(futures, results, eliminated);
+    const futuresScore = scoreFutures(futures, results, eliminated, !locked);
 
     let rp = 0;
     const roundRecord = { wins: 0, losses: 0, pushes: 0 };

@@ -584,7 +584,10 @@ function RoundBlock({
   meId: number | null;
   onError: (e: string | null) => void;
 }) {
-  const games = view.games.filter((g) => g.round === round);
+  // Soonest kickoff first; matchups not set yet go last.
+  const games = view.games
+    .filter((g) => g.round === round)
+    .sort((x, y) => (x.game?.kickoff ?? Infinity) - (y.game?.kickoff ?? Infinity));
   return (
     <div>
       <div className="mb-1.5 flex items-center gap-2">
@@ -633,7 +636,8 @@ function GameTile({
 
   const game = g.game;
   const sideOf = (t: BracketTeam): Side => (game.homeTeamId === t.teamId ? "home" : "away");
-  const scoreOf = (t: BracketTeam) => (sideOf(t) === "home" ? game.homeScore : game.awayScore);
+  const scoreOf = (t: BracketTeam) =>
+    game.status === "pre" ? null : sideOf(t) === "home" ? game.homeScore : game.awayScore;
   const canPick = meId !== null && !g.locked;
   const when = isClient ? formatKickoffLong(game.kickoff) : `${formatKickoffLong(game.kickoff, "America/New_York")} ET`;
   const myPick = g.picks.find((p) => p.playerId === meId);
