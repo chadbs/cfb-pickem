@@ -93,13 +93,20 @@ export interface FuturesScore {
   possible: number;
 }
 
-export function scoreFutures(f: Futures, results: Winners, eliminated: Set<string>): FuturesScore {
+/**
+ * `open` means picks can still be made, so a blank still counts toward what
+ * this player could reach.
+ */
+export function scoreFutures(f: Futures, results: Winners, eliminated: Set<string>, open = false): FuturesScore {
   let points = 0;
   let possible = 0;
 
   const semis = PODS.map((pod, i): FutureState => {
     const pick = f.semis[i];
-    if (!pick) return "empty";
+    if (!pick) {
+      if (open) possible += CHALLENGE_SEMI_POINTS;
+      return "empty";
+    }
     const actual = results[pod.slot];
     if (actual) {
       if (actual === pick) {
@@ -114,6 +121,7 @@ export function scoreFutures(f: Futures, results: Winners, eliminated: Set<strin
   });
 
   let champ: FutureState = "empty";
+  if (!f.champ && open) possible += CHALLENGE_CHAMP_POINTS;
   if (f.champ) {
     if (results.final) {
       champ = results.final === f.champ ? "hit" : "miss";
